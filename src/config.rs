@@ -293,8 +293,8 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            window_width: 900,
-            window_height: 560,
+            window_width: 1028,
+            window_height: 768,
             zoom: 1.0,
             profile: "gruvbox-dark".to_string(),
             maximized: false,

@@ -353,13 +353,12 @@ fn window_cwd(window: &gtk::ApplicationWindow) -> Option<PathBuf> {
 fn build_ui(app: &gtk::Application, opts: LaunchOpts) {
     let cfg = Rc::new(RefCell::new(config::load()));
     let mut state = config::load_state();
-    // Prefer prefs grid (columns×rows) over last pixel size so “Initial
-    // terminal size” actually controls the next launch.
-    if !state.maximized {
-        let c = cfg.borrow();
-        let (w, h) = estimate_grid_window_pixels(&c, c.columns, c.rows);
-        state.window_width = w;
-        state.window_height = h;
+    // Open at the saved pixel size (default 1028×768). The character grid
+    // fills that window; it does not choose the window size.
+    state.maximized = false;
+    if state.window_width < 200 || state.window_height < 120 {
+        state.window_width = 1028;
+        state.window_height = 768;
     }
     let (window, notebook, zoom_label) = build_window_shell(app, Rc::clone(&cfg), &state, true);
     set_window_cwd(&window, opts.cwd);
@@ -389,35 +388,6 @@ fn build_ui(app: &gtk::Application, opts: LaunchOpts) {
     }
     watch_shared_theme(&window, &notebook);
 
-    // Once VTE has real cell metrics, snap exactly to the configured grid.
-    if !state.maximized {
-        let window_weak = window.downgrade();
-        let notebook_weak = notebook.downgrade();
-        let cols = cfg.borrow().columns;
-        let rows = cfg.borrow().rows;
-        let applied = Rc::new(std::cell::Cell::new(false));
-        window.connect_map(move |_| {
-            if applied.get() {
-                return;
-            }
-            applied.set(true);
-            let Some(win) = window_weak.upgrade() else {
-                return;
-            };
-            let Some(nb) = notebook_weak.upgrade() else {
-                return;
-            };
-            let Some(term) = current_terminal(&nb) else {
-                return;
-            };
-            let win = win.clone();
-            let term = term.clone();
-            glib::idle_add_local_once(move || {
-                resize_window_to_grid(&win, &term, cols, rows);
-            });
-        });
-    }
-
     window.present();
 }
 
@@ -428,8 +398,8 @@ fn build_ui_with_existing_tab(
     scroller: gtk::ScrolledWindow,
 ) {
     let mut state = config::load_state();
-    state.window_width = 800;
-    state.window_height = 500;
+    state.window_width = 1028;
+    state.window_height = 768;
     state.maximized = false;
     state.zoom = terminal_from_scroller(&scroller)
         .map(|t| t.font_scale())
@@ -642,9 +612,9 @@ fn save_window_state(window: &gtk::ApplicationWindow, notebook: &gtk::Notebook) 
     let height = window.height();
 
     let state = config::State {
-        window_width: if maximized || width <= 0 { 900 } else { width },
+        window_width: if maximized || width <= 0 { 1028 } else { width },
         window_height: if maximized || height <= 0 {
-            560
+            768
         } else {
             height
         },
@@ -1334,27 +1304,6 @@ fn apply_config_to_notebook(notebook: &gtk::Notebook, config: &Config) {
             terminal::apply_settings(&term, config);
         }
     }
-}
-
-/// Rough pixel size for a cols×rows grid before VTE cell metrics exist.
-fn estimate_grid_window_pixels(config: &Config, cols: i64, rows: i64) -> (i32, i32) {
-    let font_px = parse_font_pixel_size(&config.font).unwrap_or(12.0);
-    let cw = (font_px * 0.6 * config.cell_width_scale)
-        .ceil()
-        .clamp(6.0, 40.0) as i32;
-    let ch = (font_px * 1.25 * config.cell_height_scale)
-        .ceil()
-        .clamp(10.0, 60.0) as i32;
-    let cols = cols.max(1) as i32;
-    let rows = rows.max(1) as i32;
-    // Header + notebook tab chrome.
-    ((cols * cw + 48).max(200), (rows * ch + 96).max(120))
-}
-
-fn parse_font_pixel_size(font: &str) -> Option<f64> {
-    font.split_whitespace()
-        .rev()
-        .find_map(|tok| tok.parse::<f64>().ok())
 }
 
 /// Resize the toplevel so the active VTE shows exactly `cols`×`rows` cells
